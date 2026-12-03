@@ -95,7 +95,7 @@ Module: `runner`
 - задан любой из `tools`, `allowed_tools`, `slash_commands`, `remote`/`base_url`/`context`/`provider` → CLI;
 - `output_format == "stream-json"` → CLI (`stream_claude` передаёт сюда `"json"`, так что не считается);
 - `cwd` с `CLAUDE.md` или `.claude` → CLI; пустой или нейтральный `cwd` не считается.
-Не учитываются: `effort`, `tier`, `profile`, `setting_sources`, `permission_mode` (HTTP молча их отбрасывает).
+Не учитываются: `effort`, `tier`, `profile`, `setting_sources`, `permission_mode`, `max_turns`, `max_budget_usd` (HTTP молча их отбрасывает; вызов без инструментов — один запрос).
 Сбой: нет (только `exists` по файловой системе).
 Module: `runner`
 
@@ -149,7 +149,7 @@ Module: `http_api`
 - direct: `claude -p`;
 - дальше `--model`, `--effort` (нет при `None`), `--output-format`; stream-json добавляет `--include-partial-messages --verbose`;
 - всегда `--no-session-persistence --tools <tools>`; непустой `tools` добавляет `--allowed-tools <allowed_tools или tools>`;
-- `--disable-slash-commands`, если не `slash_commands`; `--permission-mode`, если задан;
+- `--disable-slash-commands`, если не `slash_commands`; `--permission-mode`, `--max-turns <max_turns>`, `--max-budget-usd <max_budget_usd>`, если заданы;
 - всегда `--setting-sources <setting_sources> --strict-mcp-config --mcp-config <пустой файл>`.
 `--bare` не добавляется никогда. `tier`/`profile` выбирают только `CLAUDE_CONFIG_DIR` внутри шлюза, не комбо.
 Сбой: `ValueError`. Точки входа запускают эти проверки на шаге 1, так что плохой kwarg падает на любом маршруте.
@@ -183,7 +183,7 @@ Module: `runner`
 Решает: dict-конверт, который читают следующие шаги.
 Ветки:
 - `json` → `json.loads(stdout)`; при ошибке `raw_decode` с первой `{`, которая разбирается (баннер шлюза до, даже с лишней `{`; шум после);
-- `stream-json` → все строки `{"type":"result"}` сливаются по ключам: `result` плюс `usage`, `total_cost_usd`, `duration_ms`, `duration_api_ms`, `num_turns`, `session_id`, `model`, `modelUsage`, `is_error`.
+- `stream-json` → все строки `{"type":"result"}` сливаются по ключам: `result` плюс `usage`, `total_cost_usd`, `duration_ms`, `duration_api_ms`, `num_turns`, `session_id`, `model`, `modelUsage`, `is_error`, `subtype`, `errors`.
 Сбой: не разобралось → здесь `{}`; при нулевом коде шаг 11 бросает `claude returned non-JSON: …` (json), `unexpected claude envelope: <type>` (json, не dict) или `claude produced no result` (stream-json).
 Module: `parsing`
 
@@ -192,6 +192,7 @@ Module: `parsing`
 Решает: какую ошибку бросает упавший прогон. Работает только при коде ≠ 0 или `is_error`.
 Вход: stdout+stderr без ANSI-кодов и трёх видов баннеров OmniRoute.
 Ветки, побеждает первое совпадение:
+- `subtype` конверта начинается с `error_max_` (прогон упёрся в `max_turns` или `max_budget_usd`; код 1, `result` нет; читается из разобранного конверта раньше условия этого шага, при любом коде) → `ClaudeCliError("claude stopped: <errors>")`, до любого поиска по тексту: свой предел — не лимит подписки;
 - "Not logged in" где угодно → `NotLoggedInError`;
 - только вызов через шлюз: шлюз исчерпан (`ALL_TARGETS_SKIPPED`, `no provider matched`, `fallback exhausted`, `allowedModels`, `PROXY_FAST_FAIL`, `circuit breaker` …) → `ClaudeCliError("omniroute gateway error: …")` + подсказка;
 - лимит (`usage limit`, `session limit`, `rate limit`, `quota exceeded`, `too many requests`, `429`) → `UsageLimitError`, `session_wide = not via_gateway`; сообщение — совпавшая строка;

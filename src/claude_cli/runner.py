@@ -243,6 +243,8 @@ def build_args(
     provider: str | None = None,
     profile: str | None = None,
     direct: bool = False,
+    max_turns: int | None = None,
+    max_budget_usd: float | None = None,
 ) -> list[str]:
     """Build argv for one Claude call through OmniRoute. Never includes ``--bare``.
 
@@ -258,6 +260,11 @@ def build_args(
     do NOT change the route. ``remote``/``base_url``/``context``/``provider`` are
     explicit remote-mode opt-ins; all default to off so plain calls keep the
     historical argv untouched.
+
+    ``max_turns`` and ``max_budget_usd`` cap one agentic run (``--max-turns``,
+    ``--max-budget-usd``): past either, the CLI stops and the call raises
+    :class:`ClaudeCliError`. The budget is the CLI's own list-price count, so it
+    also works on a subscription login.
     """
     _check_routing(
         tier, direct, gateway_set=any((tier, remote, base_url, context, provider, profile))
@@ -304,7 +311,11 @@ def build_args(
         args += ["--allowed-tools", allowed_tools or tools]
     if not slash_commands:
         args += ["--disable-slash-commands"]
-    args += _flags(("--permission-mode", permission_mode))
+    args += _flags(
+        ("--permission-mode", permission_mode),
+        ("--max-turns", str(max_turns) if max_turns else None),
+        ("--max-budget-usd", str(max_budget_usd) if max_budget_usd else None),
+    )
     args += [
         "--setting-sources",
         setting_sources,
@@ -481,6 +492,11 @@ def _finish(
     except ValueError:
         env = {}
     result = env.get("result") if isinstance(env.get("result"), str) else None
+    if str(env.get("subtype", "")).startswith("error_max_"):
+        # --max-turns / --max-budget-usd stopped the run: no `result`, the reason is in
+        # `errors`. The caller's own cap, never a usage limit, whatever the envelope holds.
+        why = "; ".join(map(str, env.get("errors") or [])) or env["subtype"]
+        raise ClaudeCliError(f"claude stopped: {why}", stdout=stdout)
     stdout, stderr = stdout or "", stderr or ""
     clean_stdout, clean_stderr = clean_cli_text(stdout), clean_cli_text(stderr)
     combined = clean_stdout + "\n" + clean_stderr
@@ -561,6 +577,8 @@ def run_claude(
     profile: str | None = None,
     backend: str = "auto",
     direct: bool = False,
+    max_turns: int | None = None,
+    max_budget_usd: float | None = None,
 ) -> ClaudeResult:
     """Run one prompt through the local CLI (blocking).
 
@@ -581,6 +599,9 @@ def run_claude(
     :func:`build_args`), not the route; ``tier`` is echoed on ``ClaudeResult.tier``
     and named in gateway failure messages. ``remote``/``base_url``/``context``/
     ``provider`` are explicit remote-mode overrides, all off by default.
+
+    ``max_turns``/``max_budget_usd`` cap the CLI run (see :func:`build_args`); a call the
+    HTTP API answers is one request and ignores them.
 
     Raises :class:`UsageLimitError`, :class:`NotLoggedInError` or
     :class:`ClaudeCliError` — all ``RuntimeError`` subclasses (a missing binary or
@@ -603,6 +624,8 @@ def run_claude(
         provider=provider,
         profile=profile,
         direct=direct,
+        max_turns=max_turns,
+        max_budget_usd=max_budget_usd,
     )
     argv(mcp_config="")  # validate before HTTP, or a bad kwarg fails only on fallback days
     if direct:
@@ -697,6 +720,8 @@ def stream_claude(
     provider: str | None = None,
     profile: str | None = None,
     backend: str = "auto",
+    max_turns: int | None = None,
+    max_budget_usd: float | None = None,
 ) -> ClaudeResult:
     """:func:`run_claude`, but ``on_event`` sees each stream-json event as it arrives.
 
@@ -723,6 +748,8 @@ def stream_claude(
         context=context,
         provider=provider,
         profile=profile,
+        max_turns=max_turns,
+        max_budget_usd=max_budget_usd,
     )
     argv(mcp_config="")  # validate before HTTP, or a bad kwarg fails only on fallback days
     started = time.monotonic()  # the HTTP attempt and the CLI share one timeout
@@ -870,6 +897,8 @@ async def arun_claude(
     provider: str | None = None,
     profile: str | None = None,
     backend: str = "auto",
+    max_turns: int | None = None,
+    max_budget_usd: float | None = None,
 ) -> ClaudeResult:
     """:func:`run_claude` on asyncio — same flags, same errors."""
     argv = partial(
@@ -888,6 +917,8 @@ async def arun_claude(
         context=context,
         provider=provider,
         profile=profile,
+        max_turns=max_turns,
+        max_budget_usd=max_budget_usd,
     )
     argv(mcp_config="")  # validate before HTTP, or a bad kwarg fails only on fallback days
     started = time.monotonic()  # the HTTP attempt and the CLI share one timeout

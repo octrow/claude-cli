@@ -97,7 +97,7 @@ Branches:
 - any of `tools`, `allowed_tools`, `slash_commands`, `remote`/`base_url`/`context`/`provider` set → CLI;
 - `output_format == "stream-json"` → CLI (`stream_claude` passes `"json"` here, so it does not count);
 - `cwd` containing `CLAUDE.md` or `.claude` → CLI; an empty or neutral `cwd` does not count.
-Not counted: `effort`, `tier`, `profile`, `setting_sources`, `permission_mode` (HTTP drops them silently).
+Not counted: `effort`, `tier`, `profile`, `setting_sources`, `permission_mode`, `max_turns`, `max_budget_usd` (HTTP drops them silently; a tool-less call is one request).
 Fails: n/a (filesystem `exists` only).
 Module: `runner`
 
@@ -151,7 +151,7 @@ Branches:
 - direct: `claude -p`;
 - then `--model`, `--effort` (omitted when `None`), `--output-format`; stream-json adds `--include-partial-messages --verbose`;
 - always `--no-session-persistence --tools <tools>`; non-empty `tools` adds `--allowed-tools <allowed_tools or tools>`;
-- `--disable-slash-commands` unless `slash_commands`; `--permission-mode` when set;
+- `--disable-slash-commands` unless `slash_commands`; `--permission-mode`, `--max-turns <max_turns>`, `--max-budget-usd <max_budget_usd>` when set;
 - always `--setting-sources <setting_sources> --strict-mcp-config --mcp-config <empty file>`.
 `output_format` other than `json`/`stream-json` → `ValueError` (also in step 2, before any HTTP attempt) [21].
 `--bare` is never added. `tier`/`profile` only pick `CLAUDE_CONFIG_DIR` inside the gateway, not the combo.
@@ -186,7 +186,7 @@ Module: `runner`
 Decides: the envelope dict the next steps read.
 Branches:
 - `json` → `json.loads(stdout)`; on failure `raw_decode` from the first `{` that parses (gateway banner before, even with a stray `{`; noise after);
-- `stream-json` → every `{"type":"result"}` line merged key by key: `result` plus `usage`, `total_cost_usd`, `duration_ms`, `duration_api_ms`, `num_turns`, `session_id`, `model`, `modelUsage`, `is_error`.
+- `stream-json` → every `{"type":"result"}` line merged key by key: `result` plus `usage`, `total_cost_usd`, `duration_ms`, `duration_api_ms`, `num_turns`, `session_id`, `model`, `modelUsage`, `is_error`, `subtype`, `errors`.
 Fails: unparseable → `{}` here; on a zero exit step 11 raises `claude returned non-JSON: …` (json), `unexpected claude envelope: <type>` (json, not a dict) or `claude produced no result` (stream-json).
 Module: `parsing`
 
@@ -195,6 +195,7 @@ Module: `parsing`
 Decides: which error a failed run raises. Runs only when exit ≠ 0 or `is_error` is true.
 In: stdout+stderr with ANSI codes and three OmniRoute banner shapes stripped.
 Branches, first match wins:
+- envelope `subtype` starts with `error_max_` (the run hit `max_turns` or `max_budget_usd`; exit 1, no `result`; read from the parsed envelope ahead of this step's guard, whatever the exit code) → `ClaudeCliError("claude stopped: <errors>")`, before any text matching: the caller's own cap is never a usage limit;
 - "Not logged in" anywhere → `NotLoggedInError`;
 - gateway call only: gateway exhausted (`ALL_TARGETS_SKIPPED`, `no provider matched`, `fallback exhausted`, `allowedModels`, `PROXY_FAST_FAIL`, `circuit breaker` …) → `ClaudeCliError("omniroute gateway error: …")` + hint;
 - usage limit (`usage limit`, `session limit`, `rate limit`, `quota exceeded`, `too many requests`, `429`) → `UsageLimitError`, `session_wide = not via_gateway`; message is the matching line;

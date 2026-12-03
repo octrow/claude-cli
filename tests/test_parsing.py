@@ -91,6 +91,11 @@ plain text noise
     assert env["duration_ms"] == 7
 
 
+def test_parse_stream_keeps_why_a_run_stopped_itself():
+    line = json.dumps({"type": "result", "subtype": "error_max_turns", "errors": ["Reached"]})
+    assert parse_stream(line) == {"subtype": "error_max_turns", "errors": ["Reached"]}
+
+
 def test_parse_stream_no_result_event():
     assert parse_stream('{"type":"system"}') == {}
 

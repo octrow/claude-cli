@@ -22,6 +22,8 @@ _META_KEYS = (
     "model",
     "modelUsage",
     "is_error",
+    "subtype",  # with `errors`: why a run stopped itself (--max-turns, --max-budget-usd)
+    "errors",
 )
 
 _FENCED_JSON_RE = re.compile(r"```(?:json)?\s*(\{.*\})\s*```", re.DOTALL)

@@ -1011,3 +1011,29 @@ def test_success_log_does_not_claim_subscription(fake_run, caplog):
     with caplog.at_level(logging.INFO):
         run_claude("x")
     assert "subscription" not in caplog.text
+
+
+def test_build_args_caps_turns_and_budget_only_when_asked():
+    args = build_args(mcp_config="m", max_turns=40, max_budget_usd=2.5)
+    assert args[args.index("--max-turns") + 1] == "40"
+    assert args[args.index("--max-budget-usd") + 1] == "2.5"
+    plain = build_args(mcp_config="m")
+    assert "--max-turns" not in plain and "--max-budget-usd" not in plain
+
+
+@pytest.mark.parametrize(
+    ("subtype", "errors"),
+    [
+        ("error_max_turns", ["Reached maximum number of turns (1)"]),
+        ("error_max_budget_usd", ["Reached maximum budget ($0.0001)"]),
+    ],
+)
+def test_a_run_stopped_by_its_own_cap_says_so_and_is_not_a_usage_limit(fake_run, subtype, errors):
+    # the envelope Claude Code 2.1.335 prints: exit 1, is_error, no `result`; the 429 here
+    # would read as a usage limit if the cap were classified like any other failure
+    env = {"type": "result", "subtype": subtype, "is_error": True, "errors": errors}
+    calls = fake_run(returncode=1, stdout=json.dumps({**env, "duration_ms": 429}))
+    with pytest.raises(ClaudeCliError, match="claude stopped: Reached maximum") as exc:
+        run_claude("x", direct=True, tools="Read", max_turns=1, max_budget_usd=0.0001)
+    assert not isinstance(exc.value, UsageLimitError)
+    assert "--max-turns" in calls[0]["args"]

@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `max_turns` and `max_budget_usd` on `run_claude`, `stream_claude`, `arun_claude` and `build_args`: `--max-turns` and `--max-budget-usd` for one CLI run. A run stopped by either raises `ClaudeCliError("claude stopped: Reached maximum …")`, never `UsageLimitError`.
+
 ## [0.1.13] - 2026-11-05
 
 ### Changed
