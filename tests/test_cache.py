@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from claude_cli import (
     ClaudeCliProvider,
@@ -222,12 +223,13 @@ def test_cached_run_splits_key_by_project_mode_kwargs(tmp_path):
     cached_run(_runner(text="A", calls=calls), store, "p", cwd=a)
     assert cached_run(_runner(text="B", calls=calls), store, "p", cwd=b) == "B"
     assert cached_run(_runner(calls=calls), store, "p", cwd=str(a)) == "A"  # same dir, str form
-    for kw in (
+    kws: tuple[dict[str, Any], ...] = (
         {"allowed_tools": "Read"},
         {"setting_sources": "user,project"},
         {"slash_commands": True},
         {"permission_mode": "plan"},
-    ):
+    )
+    for kw in kws:
         assert cached_run(_runner(text="X", calls=calls), store, "p", **kw) == "X"
     assert len(calls) == 6
 
