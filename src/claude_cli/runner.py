@@ -96,6 +96,12 @@ _USAGE_LIMIT_RE = re.compile(
     re.IGNORECASE,
 )
 
+#: No valid login behind the route, in Claude Code's own words for a 401 (its own, or the
+#: gateway's relayed one). Like "Not logged in": every later call fails the same way.
+_AUTH_RE = re.compile(
+    r"Failed to authenticate|API Error: 401|authentication expired", re.IGNORECASE
+)
+
 #: Where to look when the gateway itself is the problem. Named here rather than in a comment
 #: because they belong in the *error text* a caller sees at 3am, not in a file nobody opens.
 OMNIROUTE_DOCS = "https://github.com/diegosouzapw/OmniRoute#-documentation"
@@ -408,6 +414,15 @@ def _raise_classified(
     if via_gateway and _GATEWAY_EXHAUSTED_RE.search(combined):
         raise ClaudeCliError(
             f"omniroute gateway error: {detail}{_gateway_hint(combined, tier)}", stdout=stdout
+        )
+    if _AUTH_RE.search(combined):
+        fix = (
+            "reconnect that connection in the OmniRoute dashboard"
+            if via_gateway
+            else "run `claude` once interactively and complete /login"
+        )
+        raise NotLoggedInError(
+            f"claude could not authenticate: {detail} — {fix}, then retry.", stdout=stdout
         )
     if limit_hit := _USAGE_LIMIT_RE.search(combined):
         # Through `omniroute run` a limit is ONE upstream in the chain, not the end of the

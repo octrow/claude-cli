@@ -23,7 +23,8 @@ class ClaudeCliError(RuntimeError):
 
 
 class NotLoggedInError(ClaudeCliError):
-    """The CLI reported "Not logged in" — run ``claude`` once and ``/login``."""
+    """No valid login behind the route: the CLI reported "Not logged in" (run ``claude``
+    once and ``/login``), or a 401 — its own, or the gateway's for an expired connection."""
 
 
 class UsageLimitError(ClaudeCliError):

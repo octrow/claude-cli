@@ -672,6 +672,41 @@ def test_login_failure_mentioning_omniroute_is_still_not_logged_in(fake_run):
         run_claude("x")
 
 
+EXPIRED_LOGIN = (  # oci-main 2026-12-10: the gateway's `claude` connection lost its login
+    "Failed to authenticate. API Error: 401 [claude] All 1 connection(s) authentication "
+    "expired — please reconnect in the dashboard"
+)
+
+
+def test_expired_gateway_login_is_not_logged_in(fake_run):
+    """Every later call fails the same way, so it is typed; the env warning OmniRoute
+    prints first must not stand in for the reason."""
+    stdout = json.dumps(
+        {"type": "result", "is_error": True, "api_error_status": 401, "result": EXPIRED_LOGIN}
+    )
+    stderr = "  ⚠ Could not read /opt/omniroute/lib/node_modules/omniroute/.env: EACCES: denied"
+    fake_run(returncode=1, stdout=stdout, stderr=stderr)
+    with pytest.raises(NotLoggedInError, match="OmniRoute dashboard") as exc:
+        run_claude("x")
+    assert "authentication expired" in str(exc.value)
+    assert "EACCES" not in str(exc.value)
+
+
+def test_a_combo_out_of_routes_quoting_a_401_stays_a_gateway_error(fake_run):
+    """One upstream's dead login is not the whole route: the other targets were tried."""
+    fake_run(returncode=1, stderr="combo 'hard': fallback exhausted (authentication expired)")
+    with pytest.raises(ClaudeCliError, match="omniroute gateway error") as exc:
+        run_claude("x")
+    assert not isinstance(exc.value, NotLoggedInError)
+
+
+def test_failed_authentication_on_a_direct_call_is_not_logged_in(fake_run):
+    stdout = json.dumps({"type": "result", "is_error": True, "result": EXPIRED_LOGIN})
+    fake_run(returncode=1, stdout=stdout, stderr="")
+    with pytest.raises(NotLoggedInError, match="/login"):
+        run_claude("x", direct=True)
+
+
 def test_upstream_limit_relayed_by_omniroute_is_still_a_usage_limit(fake_run):
     """A bare `omniroute` / 503 marker is not exhaustion: the limit must stay typed."""
     fake_run(returncode=1, stderr="[omniroute] upstream 429: You've hit your session limit")

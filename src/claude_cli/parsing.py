@@ -115,9 +115,13 @@ def _is_omniroute_banner_line(line: str) -> bool:
     * ``... is ignored, ... set it first`` — its "your env var is shadowed" warning.
     * ``... connectors are disabled because ANTHROPIC_API_KEY ...`` — its
       claude.ai-connector notice.
+    * ``⚠ Could not read <its package dir>/omniroute/.env: ...`` — a system install keeps
+      that file for the service user; the run goes on with ``~/.omniroute/.env``.
     """
     normalized = line.strip().lstrip("⚠📋").strip()
     if normalized.startswith("Loaded env from"):
+        return True
+    if normalized.startswith("Could not read ") and "/omniroute/.env:" in normalized:
         return True
     if " is ignored, " in line and "set it first" in line:
         return True

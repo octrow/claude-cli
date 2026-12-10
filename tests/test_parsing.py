@@ -136,6 +136,18 @@ def test_clean_cli_text_drops_known_omniroute_noise():
     assert cleaned == "Error: something actually broke"
 
 
+def test_clean_cli_text_drops_unreadable_package_env_warning():
+    # oci-main 2026-12: the package's own .env belongs to the service user, so every run
+    # warns; as the only stderr line it hid the envelope's real error (login expired).
+    tail = (
+        "  \x1b[33m⚠ Could not read /opt/omniroute/node/lib/node_modules/omniroute/.env: "
+        "EACCES: permission denied, open "
+        "'/opt/omniroute/node/lib/node_modules/omniroute/.env'\x1b[0m\n"
+        "Could not read /srv/app/data.json: EACCES"
+    )
+    assert clean_cli_text(tail) == "Could not read /srv/app/data.json: EACCES"
+
+
 def test_clean_cli_text_only_noise_yields_empty_string():
     tail = "📋 Loaded env from /home/user/.omniroute/.env\n⚠ FOO in x is ignored, y set it first"
     assert clean_cli_text(tail) == ""

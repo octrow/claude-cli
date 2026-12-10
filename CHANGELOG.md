@@ -9,6 +9,11 @@ All notable changes to this project are documented here. The format follows
 
 - `max_turns` and `max_budget_usd` on `run_claude`, `stream_claude`, `arun_claude` and `build_args`: `--max-turns` and `--max-budget-usd` for one CLI run. A run stopped by either raises `ClaudeCliError("claude stopped: Reached maximum …")`, never `UsageLimitError`.
 
+### Fixed
+
+- A failed authentication (`Failed to authenticate`, `API Error: 401`, the gateway's `authentication expired`) raises `NotLoggedInError` with the reason and where to log in again. It was a plain `ClaudeCliError`, so callers counted every call against a dead login as an ordinary failure.
+- OmniRoute's `Could not read …/omniroute/.env` warning is treated as banner noise: as the only stderr line it stood in for the real error.
+
 ## [0.1.13] - 2026-11-05
 
 ### Changed
