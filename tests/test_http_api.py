@@ -513,3 +513,28 @@ def test_output_format_text_is_refused_before_http(auto, http, cli):
     with pytest.raises(ValueError, match="output_format"):
         run_claude("p", output_format="text")
     assert not http.calls and not cli
+
+
+# --- an unparsable OMNIROUTE_URL is an HttpLlmError ---------------------------------
+
+
+def test_unparsable_url_is_an_http_llm_error(auto, http, monkeypatch):
+    monkeypatch.setenv("OMNIROUTE_URL", "http://[::1")
+    with pytest.raises(HttpLlmError, match="OMNIROUTE_URL"):
+        omniroute_chat("p", timeout=5)
+    assert http.calls == []
+
+
+def test_unparsable_url_falls_back_to_cli_in_auto_mode(auto, http, cli, monkeypatch):
+    monkeypatch.setenv("OMNIROUTE_URL", "http://[::1")
+    with pytest.raises(RuntimeError, match="cli reached"):
+        run_claude("p")
+    assert len(cli) == 1 and not http.calls
+    assert http_api._down_until > 0
+
+
+def test_unparsable_url_in_api_mode_is_an_http_llm_error(auto, http, cli, monkeypatch):
+    monkeypatch.setenv("OMNIROUTE_URL", "http://[::1")
+    with pytest.raises(HttpLlmError) as exc:
+        run_claude("p", backend="api")
+    assert exc.value.status is None and not cli
