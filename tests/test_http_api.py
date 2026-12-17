@@ -412,6 +412,35 @@ def test_gateway_wide_failure_still_cools_down(auto, monkeypatch, cli, code):
     assert len(calls) == 1
 
 
+# --- a cut-off chunked error body keeps the status ---------------------------------
+
+
+class _CutOffBody(io.BytesIO):
+    def read(self, *_a):
+        raise IncompleteRead(b"par")
+
+
+def _cut_off_503(monkeypatch):
+    def fake_open(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 503, "err", HTTPMessage(), _CutOffBody())
+
+    monkeypatch.setattr(http_api._OPENER, "open", fake_open)
+
+
+def test_cut_off_error_body_keeps_the_status(auto, monkeypatch):
+    _cut_off_503(monkeypatch)
+    with pytest.raises(HttpLlmError, match="HTTP 503") as info:
+        omniroute_chat("p", timeout=5)
+    assert info.value.status == 503 and info.value.stdout == ""
+
+
+def test_cut_off_error_body_falls_back_to_cli_and_cools_down(auto, monkeypatch, cli):
+    _cut_off_503(monkeypatch)
+    with pytest.raises(RuntimeError, match="cli reached"):
+        run_claude("p")
+    assert len(cli) == 1 and http_api._down_until > 0
+
+
 # --- claude-* ids take the CLI's glob route, not a verbatim HTTP id (#4) ------------
 
 

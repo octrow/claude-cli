@@ -69,6 +69,8 @@ def _status_error(exc: urllib.error.HTTPError, url: str) -> HttpLlmError:
 def _error_body(exc: urllib.error.HTTPError) -> str:
     try:
         return exc.read(MAX_ERROR_BODY_BYTES).decode("utf-8", "replace")
+    except http.client.HTTPException:  # IncompleteRead: a cut-off chunked error body
+        return ""
     except OSError:  # the connection dropped mid-body: the status alone still tells a lot
         return ""
 
