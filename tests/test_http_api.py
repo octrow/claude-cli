@@ -513,3 +513,31 @@ def test_output_format_text_is_refused_before_http(auto, http, cli):
     with pytest.raises(ValueError, match="output_format"):
         run_claude("p", output_format="text")
     assert not http.calls and not cli
+
+
+# --- a bad reply fails this request only; ignored effort is logged ------------------
+
+
+@pytest.mark.parametrize(
+    "choice",
+    [
+        {"message": {"content": "cut"}, "finish_reason": "length"},
+        {"message": {"content": "cut"}, "finish_reason": "content_filter"},
+        {"message": {"content": " "}, "finish_reason": "stop"},
+    ],
+)
+def test_bad_reply_falls_back_without_cooldown(auto, http, cli, choice):
+    http.body = json.dumps({"choices": [choice]}).encode()
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="cli reached"):
+            run_claude("p")
+    assert len(http.calls) == 2 and len(cli) == 2
+
+
+def test_ignored_effort_is_logged_once(auto, http, caplog):
+    caplog.set_level("INFO", logger="claude_cli.http_api")
+    run_claude("p", effort="low")
+    run_claude("p")
+    assert caplog.text.count("ignored over http") == 1
+    assert "effort=low ignored over http" in caplog.text
+    assert "reasoning_effort" not in http.calls[0][1]

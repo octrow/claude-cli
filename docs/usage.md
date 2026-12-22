@@ -80,7 +80,7 @@ res = run_claude(prompt, model="sub-first")  # explicit combo
 `direct=True` skips OmniRoute. `claude -p` runs on the account the local Claude Code is logged in to, `model` is a plain Claude model id, and a usage limit ends the session.
 
 ```python
-res = run_claude(prompt, model="claude-sonnet-5-5", direct=True)
+res = run_claude(prompt, model="claude-sonnet-5-6", direct=True)
 ```
 
 ## Checks before you spend quota
@@ -102,7 +102,7 @@ None of these raise or spend quota; each returns `(ok, text)`.
 ## Replacing a local wrapper
 
 - Mock seam: tests that patched their own `subprocess.run` now patch `claude_cli.runner.subprocess.run` (sync) or `claude_cli.runner.asyncio.create_subprocess_exec` (async), and `claude_cli.runner.shutil.which` for `claude_available`.
-- `extract_json` is stricter than the usual first-`{` / last-`}` slice. It takes the first balanced object, so a reply with two top-level objects yields the first one instead of a decode error.
+- `extract_json` is stricter than the usual first-`{` / last-`}` slice. It takes the first balanced object, so a reply with two top-level objects yields the first one instead of a decode error. Ask for one object, e.g. `{"items": [...]}`: from a top-level array of objects only the first object is returned.
 - Per-project defaults: subclass `ClaudeCliProvider` and override `DEFAULT_MODEL` / `DEFAULT_TIMEOUT`. No `__init__` needed.
 
 ## Tests

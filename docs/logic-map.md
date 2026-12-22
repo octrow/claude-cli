@@ -52,7 +52,7 @@ The route is decided in four places by independent signals, not one registry.
 Examples:
 - `run_claude("summarize …")` with a key in `~/.omniroute/.env` → HTTP, combo `free-stack`, `cost_usd=0.0`.
 - `run_claude("…", tools="Read")` → CLI through gateway, `--tools Read --allowed-tools Read`.
-- `run_claude("…", model="claude-sonnet-5-5", direct=True)` → no `omniroute run` prefix, plain `claude -p`, local login pays.
+- `run_claude("…", model="claude-sonnet-5-6", direct=True)` → no `omniroute run` prefix, plain `claude -p`, local login pays.
 - `stream_claude("…", on_event)` with no tools and a key → HTTP; `on_event` is never called.
 
 Module: `runner`, `http_api`
@@ -97,7 +97,7 @@ Branches:
 - any of `tools`, `allowed_tools`, `slash_commands`, `remote`/`base_url`/`context`/`provider` set → CLI;
 - `output_format == "stream-json"` → CLI (`stream_claude` passes `"json"` here, so it does not count);
 - `cwd` containing `CLAUDE.md` or `.claude` → CLI; an empty or neutral `cwd` does not count.
-Not counted: `effort`, `tier`, `profile`, `setting_sources`, `permission_mode`, `max_turns`, `max_budget_usd` (HTTP drops them silently; a tool-less call is one request).
+Not counted: `effort`, `tier`, `profile`, `setting_sources`, `permission_mode`, `max_turns`, `max_budget_usd` (HTTP drops them, logging only a non-`medium` `effort`; a tool-less call is one request).
 Fails: n/a (filesystem `exists` only).
 Module: `runner`
 
@@ -123,17 +123,17 @@ In: prompt, `model`, `timeout`. Out: `ClaudeResult(text, cost_usd=0.0, duration_
 Branches:
 - URL `OMNIROUTE_URL` (default `http://localhost:20128`, trailing `/` dropped) + `/v1/chat/completions`: https anywhere, http only on loopback, `user:pass@` refused;
 - `model` in `COMBOS` → `free-stack`/`hard`; any other value sent as-is;
-- body is `{"model", "messages"}` only: no `temperature` (it would switch on the gateway's semantic cache), no `effort`.
+- body is `{"model", "messages"}` only: no `temperature` (it would switch on the gateway's semantic cache), no `effort` (a value other than `medium`/`None` logs `effort=… ignored over http`, INFO).
 Redirects are not followed (the bearer key would be resent). Body capped at 8 MiB; the deadline is checked only between body reads, so connect, headers and one stalled read each get their own `timeout`.
 `raw` keeps the OpenAI body with `usage` renamed to `input_tokens`/`output_tokens`. `stdout=""`, `tier` echoed. Success logs `claude ok via http: model=… combo=… Nms` (INFO).
-Fails: transport (`OSError` or `http.client.HTTPException`, e.g. `BadStatusLine`, `IncompleteRead`), status, JSON or choices-shape error, or empty/whitespace content → `HttpLlmError` (a `ClaudeCliError`). A non-dict `usage` is read as empty.
+Fails: transport (`OSError` or `http.client.HTTPException`, e.g. `BadStatusLine`, `IncompleteRead`), status, JSON or choices-shape error, `finish_reason` `length` or `content_filter`, or empty/whitespace content → `HttpLlmError` (a `ClaudeCliError`); the last two cases set `per_request=True`. A non-dict `usage` is read as empty.
 Module: `http_api`
 
 ### 5. HTTP failure
 
 Decides: whether an HTTP error ends the call.
 Branches:
-- `auto` + `HttpLlmError` with status 400, 413 or 422 (this request rejected) → warning log, continue at step 6, no cooldown;
+- `auto` + `HttpLlmError` with status 400, 413 or 422 (this request rejected) or `per_request` (empty or incomplete completion) → warning log, continue at step 6, no cooldown;
 - `auto` + any other `HttpLlmError` (no answer, 401, 404, 429, 5xx …) → warning log, `_down_until = now + 600 s` for the whole process (all models), continue at step 6;
 - any other exception (not an `HttpLlmError`) → reaches the caller, no fallback, no cooldown;
 - `api` + an HTTP status → `HTTP <code>` plus the error body (≤64 KiB, kept in `.stdout`) run through the step 10 classifier: 429 → `UsageLimitError(session_wide=False)`, `ALL_TARGETS_SKIPPED` → gateway error with hint, else `HttpLlmError("HTTP <code> from <url>: <body ≤300>")`;

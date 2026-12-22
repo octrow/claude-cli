@@ -48,11 +48,20 @@ class HttpLlmError(ClaudeCliError):
 
     ``status`` is the HTTP status when the gateway answered, else None; ``stdout`` holds
     the error body (capped) so a failed call can be classified and archived like a CLI run.
+    ``per_request`` marks a failure of this one reply (empty, cut off): no cooldown.
     """
 
-    def __init__(self, message: str, *, status: int | None = None, stdout: str = "") -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: int | None = None,
+        stdout: str = "",
+        per_request: bool = False,
+    ) -> None:
         super().__init__(message, stdout=stdout)
         self.status = status
+        self.per_request = per_request
 
 
 def _status_error(exc: urllib.error.HTTPError, url: str) -> HttpLlmError:
@@ -146,10 +155,12 @@ def omniroute_chat(
     timeout: float = 300,
     system_prompt: str | None = None,
     tier: str | None = None,
+    effort: str | None = None,
     **_ignored,
 ) -> ClaudeResult:
-    """One chat completion, ClaudeResult-shaped. CLI-only knobs (effort, cwd...) are ignored;
-    ``tier`` only labels the result, as on the CLI path."""
+    """One chat completion, ClaudeResult-shaped. CLI-only knobs (effort, cwd...) are ignored
+    (a non-default ``effort`` is logged); ``tier`` only labels the result, as on the CLI path.
+    A reply cut off (``finish_reason`` length / content_filter) or empty is an error."""
     key = api_key()
     if not key:
         raise HttpLlmError("no OMNIROUTE_API_KEY")
@@ -158,6 +169,8 @@ def omniroute_chat(
     if system_prompt:
         messages.insert(0, {"role": "system", "content": system_prompt})
     combo = COMBOS.get(model, model)
+    if effort not in (None, "medium"):
+        log.info("effort=%s ignored over http", effort)
     body = json.dumps({"model": combo, "messages": messages}).encode()
     req = urllib.request.Request(
         url, body, {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
@@ -178,8 +191,11 @@ def omniroute_chat(
         TypeError,
     ) as exc:
         raise HttpLlmError(f"{type(exc).__name__}: {exc}") from exc
+    finish = data["choices"][0].get("finish_reason")
+    if finish in ("length", "content_filter"):
+        raise HttpLlmError(f"incomplete completion: finish_reason={finish}", per_request=True)
     if not isinstance(text, str) or not text.strip():
-        raise HttpLlmError("empty completion")
+        raise HttpLlmError("empty completion", per_request=True)
     # raw keeps the OpenAI body, but `usage` in the CLI envelope's keys so meters read it
     usage = data.get("usage")
     usage = usage if isinstance(usage, dict) else {}  # a gateway's "n/a" must not crash
@@ -257,7 +273,7 @@ def try_http(prompt: str, *, backend: str, cli_only: bool, **kw) -> ClaudeResult
 def _note_auto_failure(exc: HttpLlmError) -> None:
     """Log an ``auto`` HTTP failure; park HTTP for the process unless only this request was bad."""
     global _down_until
-    if exc.status in PER_REQUEST_STATUSES:
+    if exc.per_request or exc.status in PER_REQUEST_STATUSES:
         log.warning("omniroute http rejected this request (%s); CLI fallback", exc)
         return
     _down_until = time.monotonic() + COOLDOWN_SECS

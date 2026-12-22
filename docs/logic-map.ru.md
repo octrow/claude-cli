@@ -50,7 +50,7 @@ ClaudeResult | NotLoggedInError | UsageLimitError | ClaudeCliError
 Примеры:
 - `run_claude("summarize …")` с ключом в `~/.omniroute/.env` → HTTP, комбо `free-stack`, `cost_usd=0.0`.
 - `run_claude("…", tools="Read")` → CLI через шлюз, `--tools Read --allowed-tools Read`.
-- `run_claude("…", model="claude-sonnet-5-5", direct=True)` → без `omniroute run`, голый `claude -p`, платит локальный логин.
+- `run_claude("…", model="claude-sonnet-5-6", direct=True)` → без `omniroute run`, голый `claude -p`, платит локальный логин.
 - `stream_claude("…", on_event)` без инструментов и с ключом → HTTP; `on_event` не вызывается ни разу.
 
 Module: `runner`, `http_api`
@@ -95,7 +95,7 @@ Module: `runner`
 - задан любой из `tools`, `allowed_tools`, `slash_commands`, `remote`/`base_url`/`context`/`provider` → CLI;
 - `output_format == "stream-json"` → CLI (`stream_claude` передаёт сюда `"json"`, так что не считается);
 - `cwd` с `CLAUDE.md` или `.claude` → CLI; пустой или нейтральный `cwd` не считается.
-Не учитываются: `effort`, `tier`, `profile`, `setting_sources`, `permission_mode`, `max_turns`, `max_budget_usd` (HTTP молча их отбрасывает; вызов без инструментов — один запрос).
+Не учитываются: `effort`, `tier`, `profile`, `setting_sources`, `permission_mode`, `max_turns`, `max_budget_usd` (HTTP их отбрасывает, в лог попадает только `effort`, отличный от `medium`; вызов без инструментов — один запрос).
 Сбой: нет (только `exists` по файловой системе).
 Module: `runner`
 
@@ -121,17 +121,17 @@ Module: `http_api`
 Ветки:
 - URL `OMNIROUTE_URL` (по умолчанию `http://localhost:20128`, `/` в конце отбрасывается) + `/v1/chat/completions`: https куда угодно, http только на loopback, `user:pass@` отклоняется;
 - `model` есть в `COMBOS` → `free-stack`/`hard`; любое другое значение уходит как есть;
-- тело только `{"model", "messages"}`: без `temperature` (он включил бы семантический кэш шлюза), без `effort`.
+- тело только `{"model", "messages"}`: без `temperature` (он включил бы семантический кэш шлюза), без `effort` (значение кроме `medium`/`None` пишет в лог `effort=… ignored over http`, INFO).
 Редиректы не выполняются (ключ ушёл бы повторно). Тело ограничено 8 MiB; дедлайн проверяется только между чтениями тела, так что connect, заголовки и одно зависшее чтение получают каждый свой `timeout`.
 `raw` хранит тело OpenAI, `usage` переименован в `input_tokens`/`output_tokens`. `stdout=""`, `tier` — эхо. Успех пишет в лог `claude ok via http: model=… combo=… Nms` (INFO).
-Сбой: транспорт, статус, JSON, форма `choices` или пустой текст → `HttpLlmError` (подкласс `ClaudeCliError`). Не-dict `usage` читается как пустой.
+Сбой: транспорт, статус, JSON, форма `choices`, `finish_reason` `length` или `content_filter`, пустой текст → `HttpLlmError` (подкласс `ClaudeCliError`); последние два случая ставят `per_request=True`. Не-dict `usage` читается как пустой.
 Module: `http_api`
 
 ### 5. Сбой HTTP
 
 Решает: заканчивает ли ошибка HTTP вызов.
 Ветки:
-- `auto` + `HttpLlmError` со статусом 400, 413 или 422 (отклонён этот запрос) → warning в лог, дальше шаг 6, без cooldown;
+- `auto` + `HttpLlmError` со статусом 400, 413 или 422 (отклонён этот запрос) или с `per_request` (пустой или неполный ответ) → warning в лог, дальше шаг 6, без cooldown;
 - `auto` + любой другой `HttpLlmError` (нет ответа, 401, 404, 429, 5xx …) → warning в лог, `_down_until = now + 600 с` на весь процесс (все модели), дальше шаг 6;
 - любое другое исключение (не `HttpLlmError`) → доходит до вызывающего, без отката и cooldown; `http.client.HTTPException` теперь оборачивается в `HttpLlmError` на шаге 4;
 - `api` + HTTP-статус → `HTTP <code>` и тело ошибки (≤64 KiB, лежит в `.stdout`) проходят классификатор шага 10: 429 → `UsageLimitError(session_wide=False)`, `ALL_TARGETS_SKIPPED` → ошибка шлюза с подсказкой, иначе `HttpLlmError("HTTP <code> from <url>: <тело ≤300>")`;

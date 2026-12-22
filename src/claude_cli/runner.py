@@ -545,6 +545,7 @@ def _http_first(
     remote_opts,
     *,
     tier: str | None = None,
+    effort: str | None = None,
 ) -> ClaudeResult | None:
     """The HTTP route's answer, or None. Calls needing tools, the raw stream-json events,
     a project dir (CLAUDE.md / .claude), slash commands or a remote override stay on the
@@ -567,7 +568,13 @@ def _http_first(
         or output_format == "stream-json"
     )
     return try_http(
-        prompt, backend=backend, cli_only=cli_only, model=model, timeout=timeout, tier=tier
+        prompt,
+        backend=backend,
+        cli_only=cli_only,
+        model=model,
+        timeout=timeout,
+        tier=tier,
+        effort=effort,
     )
 
 
@@ -661,6 +668,7 @@ def run_claude(
                 cwd,
                 (remote, base_url, context, provider),
                 tier=tier,
+                effort=effort,
             )
         )
         is not None
@@ -781,6 +789,7 @@ def stream_claude(
             cwd,
             (remote, base_url, context, provider),
             tier=tier,
+            effort=effort,
         )
     ) is not None:
         return res
@@ -951,6 +960,7 @@ async def arun_claude(
             cwd,
             (remote, base_url, context, provider),
             tier=tier,
+            effort=effort,
         )
     ) is not None:
         return res

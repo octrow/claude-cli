@@ -36,7 +36,7 @@ At runtime you need `omniroute` and `claude` on `PATH`, with Claude Code logged 
 ```python
 from claude_cli import run_claude, extract_json
 
-res = run_claude('Reply with {"ok": true}', model="haiku", effort="low", timeout=60)
+res = run_claude('Reply with {"ok": true}', model="haiku", timeout=60)
 res.text  # the model's answer
 res.cost_usd  # cost the envelope reported (may be None)
 res.duration_ms
