@@ -78,6 +78,8 @@ def _status_error(exc: urllib.error.HTTPError, url: str) -> HttpLlmError:
 def _error_body(exc: urllib.error.HTTPError) -> str:
     try:
         return exc.read(MAX_ERROR_BODY_BYTES).decode("utf-8", "replace")
+    except http.client.HTTPException:  # IncompleteRead: a cut-off chunked error body
+        return ""
     except OSError:  # the connection dropped mid-body: the status alone still tells a lot
         return ""
 
@@ -108,7 +110,10 @@ def gateway_url() -> str:
     (they would end up in error messages and logs). The URL is never echoed back.
     """
     raw = os.environ.get("OMNIROUTE_URL", DEFAULT_URL)
-    parts = urllib.parse.urlsplit(raw)
+    try:
+        parts = urllib.parse.urlsplit(raw)
+    except ValueError as exc:  # e.g. an unbalanced IPv6 bracket
+        raise HttpLlmError("OMNIROUTE_URL is not a valid URL") from exc
     if parts.username or parts.password:
         raise HttpLlmError("OMNIROUTE_URL must not embed credentials; the key goes in a header")
     if parts.scheme == "https" or (parts.scheme == "http" and _is_loopback(parts.hostname)):

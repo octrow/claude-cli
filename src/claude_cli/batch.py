@@ -49,6 +49,17 @@ def _session_ending(exc: Exception) -> bool:
     )
 
 
+def _no_progress(it: Iterable, total: int | None = None) -> Iterable:
+    """The ``progress`` wrapper used when none is given: the iterable, unchanged."""
+    return it
+
+
+def _cancel_all(futures: Iterable[Any]) -> None:
+    """Cancel every future that has not started yet."""
+    for fut in futures:
+        fut.cancel()  # no-op for running and finished ones
+
+
 def run_chunks(
     chunks: Iterable[Any],
     fn: Callable[[Any], tuple[Any, float]],
@@ -70,6 +81,7 @@ def run_chunks(
     <Error>"`` instead of being run. Results collected so far are kept either way.
     """
     chunks = list(chunks)
+    wrap = progress or _no_progress
     results, spent, failed = [], 0.0, []
     stop: str | None = None  # the session-ending error's type name, once one was seen
 
@@ -87,8 +99,7 @@ def run_chunks(
         results.append(data)
 
     if workers <= 1:
-        iterator = progress(chunks) if progress else chunks
-        for chunk in iterator:
+        for chunk in wrap(chunks):
             if stop:
                 failed.append(f"{label(chunk)}: skipped after {stop}")
                 continue
@@ -99,15 +110,11 @@ def run_chunks(
 
     with ThreadPoolExecutor(max_workers=workers) as ex:
         futs = {ex.submit(fn, c): c for c in chunks}
-        stream = as_completed(futs)
-        if progress:
-            stream = progress(stream, total=len(futs))
-        for fut in stream:
+        for fut in wrap(as_completed(futs), total=len(futs)):
             if fut.cancelled():
                 failed.append(f"{label(futs[fut])}: skipped after {stop}")
                 continue
             _record(fut.result, futs[fut])
             if stop:
-                for pending in futs:
-                    pending.cancel()  # no-op for running and finished ones
+                _cancel_all(futs)
     return results, spent, failed

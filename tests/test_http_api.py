@@ -412,6 +412,35 @@ def test_gateway_wide_failure_still_cools_down(auto, monkeypatch, cli, code):
     assert len(calls) == 1
 
 
+# --- a cut-off chunked error body keeps the status ---------------------------------
+
+
+class _CutOffBody(io.BytesIO):
+    def read(self, *_a):
+        raise IncompleteRead(b"par")
+
+
+def _cut_off_503(monkeypatch):
+    def fake_open(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 503, "err", HTTPMessage(), _CutOffBody())
+
+    monkeypatch.setattr(http_api._OPENER, "open", fake_open)
+
+
+def test_cut_off_error_body_keeps_the_status(auto, monkeypatch):
+    _cut_off_503(monkeypatch)
+    with pytest.raises(HttpLlmError, match="HTTP 503") as info:
+        omniroute_chat("p", timeout=5)
+    assert info.value.status == 503 and info.value.stdout == ""
+
+
+def test_cut_off_error_body_falls_back_to_cli_and_cools_down(auto, monkeypatch, cli):
+    _cut_off_503(monkeypatch)
+    with pytest.raises(RuntimeError, match="cli reached"):
+        run_claude("p")
+    assert len(cli) == 1 and http_api._down_until > 0
+
+
 # --- claude-* ids take the CLI's glob route, not a verbatim HTTP id (#4) ------------
 
 
@@ -541,3 +570,28 @@ def test_ignored_effort_is_logged_once(auto, http, caplog):
     assert caplog.text.count("ignored over http") == 1
     assert "effort=low ignored over http" in caplog.text
     assert "reasoning_effort" not in http.calls[0][1]
+
+
+# --- an unparsable OMNIROUTE_URL is an HttpLlmError ---------------------------------
+
+
+def test_unparsable_url_is_an_http_llm_error(auto, http, monkeypatch):
+    monkeypatch.setenv("OMNIROUTE_URL", "http://[::1")
+    with pytest.raises(HttpLlmError, match="OMNIROUTE_URL"):
+        omniroute_chat("p", timeout=5)
+    assert http.calls == []
+
+
+def test_unparsable_url_falls_back_to_cli_in_auto_mode(auto, http, cli, monkeypatch):
+    monkeypatch.setenv("OMNIROUTE_URL", "http://[::1")
+    with pytest.raises(RuntimeError, match="cli reached"):
+        run_claude("p")
+    assert len(cli) == 1 and not http.calls
+    assert http_api._down_until > 0
+
+
+def test_unparsable_url_in_api_mode_is_an_http_llm_error(auto, http, cli, monkeypatch):
+    monkeypatch.setenv("OMNIROUTE_URL", "http://[::1")
+    with pytest.raises(HttpLlmError) as exc:
+        run_claude("p", backend="api")
+    assert exc.value.status is None and not cli
