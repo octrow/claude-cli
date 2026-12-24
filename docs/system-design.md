@@ -74,7 +74,7 @@ flowchart LR
 - Subprocess path: only way to carry tools/slash commands/stream events; also the fallback when the gateway is down.
 - `cache.py` sqlite file: repeats of the same prompt are free; one file needs no server. Right for 1 user.
 - `batch.py`: packs items under a token budget, bounded thread pool; the spend-stop rule is the only backpressure.
-- Not added, correctly: queue, Redis, shared cache, circuit-breaker service. The 600 s process-wide cooldown is the breaker.
+- Not added, correctly: queue, Redis, shared cache, circuit-breaker service. The 600 s in-process cooldown (per combo, or all models) is the breaker.
 
 ## 5. Data
 
@@ -95,21 +95,21 @@ quotas/rate limits and `claude` subscription limits, then local CPU/RAM from con
 |---|---|---|
 | Gateway down (`auto`) | `HttpLlmError`, cooldown 600 s for all models, CLI fallback; CLI also goes via the gateway (`omniroute run`) | Fallback is not independent unless `direct=True`; both die with the gateway |
 | Gateway slow (8 s) | HTTP timeout = `timeout` (300 default); connect/header/read each get their own budget | A hung gateway can burn up to ~3x `timeout` before CLI fallback |
-| Gateway 429/5xx burst | one error parks HTTP 10 min for the whole process | Safe but coarse; a single flaky call turns a whole batch to slow CLI path |
+| Gateway 429/5xx or other error about a combo | one error parks HTTP 10 min for that combo | A single flaky call still turns that combo's part of a batch to the slow CLI path |
 | Not logged in / usage limit | typed error; `run_chunks` stops spending when session-wide | Good |
 | CLI hangs | process-group SIGKILL at remaining budget | Good |
 | Cache DB locked (parallel workers) | WAL + 30 s busy timeout (since 2026-11-05); past that, `put` error logged, row lost, call still returns | Acceptable; silent loss of savings now rare |
 | Host/disk full | cache write logged; temp dir for mcp config fails the CLI path | Root partition tight |
 
 Retries: none in the lib by design (Claude Code retries 2x inside via `CLAUDE_CODE_MAX_RETRIES=2`). No jittered backoff, so a batch hitting
-429 spends its whole cooldown on CLI. Rate limiting: none client-side. Backups of cache: not needed (rebuildable).
+429 spends that combo's whole cooldown on CLI. Rate limiting: none client-side. Backups of cache: not needed (rebuildable).
 
 ## 7. Trade-offs
 
 - Fallback to CLI vs fail fast: availability bought with latency and RAM, and with a different cost profile (CLI via subscription).
-- Process-wide cooldown vs per-model: simple and cheap, but one bad model parks all models.
+- Cooldown per combo for error statuses, shared for gateway failures: a bad combo leaves the others on HTTP; a slow combo that times out still parks all.
 - sqlite file vs server cache: zero ops, single writer; breaks down with many concurrent processes sharing one file.
-- Library state in module globals (`_down_until`) vs object: no setup, but no per-instance isolation and hard to test.
+- Library state in module globals (`_down_until`, `_combo_down_until`) vs object: no setup, but no per-instance isolation and hard to test.
 - No retries/backoff: predictable cost, but callers each re-implement it.
 
 ## 8. Summary
@@ -118,16 +118,15 @@ Design in three lines: a stdlib-only library at rung 1; HTTP-first to local Omni
 cache-aside plus a thread-pool batcher with a spend-stop rule. It holds the real load (<= 5k calls/day, one user) with 2 workers.
 What would change it: calls >50k/day, several processes sharing one cache file, or the CLI path becoming the default (RAM).
 Next rung: move the cache to WAL mode, then Postgres/Redis only if >1 writer process; trigger = "database is locked" log lines
-in more than 1% of `put` calls, or cache file > 1 GB. A per-model cooldown when more than one combo is used in a batch.
+in more than 1% of `put` calls, or cache file > 1 GB.
 
 ## Risks
 
-- MEDIUM `src/claude_cli/http_api.py:259-263`: one non-per-request HTTP failure parks HTTP for all models for 600 s; a 429 on `hard` also silences `free-stack` and moves a batch to the slower, RAM-heavy CLI path (see logic-map step 5).
 - MEDIUM `src/claude_cli/batch.py:98-100` with `runner.py` CLI path: `workers=N` spawns N concurrent `claude` Node processes with no cap or memory guard (~N x 150-300 MB, assumed); on the tight root partition/RAM box this is the first local resource to run out.
 - MEDIUM `src/claude_cli/cache.py:101-104`: plain `sqlite3.connect` per call, no WAL, default busy timeout; parallel `run_chunks` workers through `cached_run` can lose writes ("database is locked" is logged, not raised).
 - MEDIUM `src/claude_cli/cache.py:107-114`: read errors propagate; a corrupt or unreadable cache file fails the LLM call instead of acting as a miss.
 - LOW `src/claude_cli/cache.py:51-60` (`max_age_days`): expired rows are never deleted; cache file grows without bound (est. 0.2-1 GB/year at 5000 calls/day, assumed).
 - LOW `src/claude_cli/http_api.py:37-41`: timeout covers each phase, not the whole HTTP call; worst case several times `timeout` before the CLI fallback starts (logic-map step 4).
 - LOW `src/claude_cli/runner.py:895`: `arun_claude` HTTP runs in `asyncio.to_thread`; a cancelled task leaves the request running (logic-map "Entry points"); with default thread pool this can pile up under cancel storms.
-- LOW `src/claude_cli/http_api.py:41`: `_down_until` is an unlocked module global shared by threads; benign race (worst case one extra probe).
+- LOW `src/claude_cli/http_api.py:42-43`: `_down_until` and `_combo_down_until` are unlocked module globals shared by threads; benign race (worst case one extra probe).
 - LOW (observability): no metrics on call count, HTTP-vs-CLI ratio or cooldown trips; only INFO/WARNING lines, so "what breaks first" is invisible until a batch is slow.

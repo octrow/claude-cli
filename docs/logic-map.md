@@ -19,7 +19,7 @@ prompt + kwargs
   │
   ├─ 1  Direct or gateway ...... skip OmniRoute entirely?
   ├─ 2  CLI-only check ......... does the call need something HTTP cannot carry?
-  ├─ 3  Backend resolution ..... env/kwarg, key, cooldown → try HTTP or not
+  ├─ 3  Backend resolution ..... env/kwarg, key, cooldowns → try HTTP or not
   ├─ 4  HTTP call .............. POST /v1/chat/completions, one combo name
   ├─ 5  HTTP failure ........... fall back to the CLI (auto) or raise (api)
   ├─ 6  Argv ................... validate kwargs, build `omniroute run … claude -- -p …`
@@ -104,14 +104,14 @@ Module: `runner`
 ### 3. Backend resolution
 
 Decides: try HTTP now, or go to the CLI.
-In: `backend` kwarg, env `CLAUDE_CLI_BACKEND`, `cli_only`, cooldown, key.
+In: `backend` kwarg, env `CLAUDE_CLI_BACKEND`, `cli_only`, cooldowns, model, key.
 Branches:
 - env `CLAUDE_CLI_BACKEND`, when non-empty, replaces the kwarg, unless the kwarg is `cli`;
 - value outside `auto`/`cli`/`api` (`CLI`, `http` …) → `ValueError` naming the kwarg or the env var;
 - `api` + `cli_only` → `ValueError`: `api` never turns into a CLI call;
 - `cli` or `cli_only` → CLI;
 - `api` → step 4, errors propagate;
-- `auto` → step 4 only if the process-wide cooldown has passed and `api_key()` finds a key.
+- `auto` → step 4 only if both cooldowns (all models, and this model's combo) have passed and `api_key()` finds a key.
 No key: `OMNIROUTE_API_KEY` env when non-empty, else the first `OMNIROUTE_API_KEY=…` line (optional `export `, quotes stripped) in `~/.omniroute/.env`; empty value or unreadable file → no key → CLI.
 Fails: `ValueError` as above, before any request.
 Module: `http_api`
@@ -134,7 +134,8 @@ Module: `http_api`
 Decides: whether an HTTP error ends the call.
 Branches:
 - `auto` + `HttpLlmError` with status 400, 413 or 422 (this request rejected) or `per_request` (empty or incomplete completion) → warning log, continue at step 6, no cooldown;
-- `auto` + any other `HttpLlmError` (no answer, 401, 404, 429, 5xx …) → warning log, `_down_until = now + 600 s` for the whole process (all models), continue at step 6;
+- `auto` + any other status (the gateway answered; the asked combo has no quota, an expired provider login, no target or a failing upstream) → warning log, `_combo_down_until[combo] = now + 600 s`: that combo only, shared by its aliases (`haiku`, `sonnet` → `free-stack`), continue at step 6;
+- `auto` + a gateway-wide failure, `_is_gateway_wide` (no answer or timeout, 401 with `AUTH_002`, 404 without `model_not_found`, refused `OMNIROUTE_URL`) → warning log, `_down_until = now + 600 s` for every model in the process, continue at step 6;
 - any other exception (not an `HttpLlmError`) → reaches the caller, no fallback, no cooldown;
 - `api` + an HTTP status → `HTTP <code>` plus the error body (≤64 KiB, kept in `.stdout`) run through the step 10 classifier: 429 → `UsageLimitError(session_wide=False)`, `ALL_TARGETS_SKIPPED` → gateway error with hint, else `HttpLlmError("HTTP <code> from <url>: <body ≤300>")`;
 - `api` + a transport error, no key (`no OMNIROUTE_API_KEY`) or a refused `OMNIROUTE_URL` → `HttpLlmError`, unclassified.

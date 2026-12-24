@@ -29,8 +29,10 @@ log = logging.getLogger(__name__)
 COMBOS = {"haiku": "free-stack", "sonnet": "free-stack", "opus": "hard"}
 COOLDOWN_SECS = 600
 #: Statuses that reject this one request (malformed, too large, unknown model): the next
-#: call may pass, so they fall back to the CLI without parking HTTP for the whole process.
-#: Everything else (no answer, 401 key, 404 URL, 429, 5xx) is gateway-wide and cools down.
+#: call may pass, so they fall back to the CLI without parking HTTP at all.
+#: Any other status means the gateway is alive and the requested combo is not (quota, expired
+#: provider login, no target, failing upstream): it parks that combo only. The exceptions are
+#: about the gateway and park every combo, as no answer does: see ``_is_gateway_wide``.
 PER_REQUEST_STATUSES = frozenset({400, 413, 422})
 ENV_FILE = Path.home() / ".omniroute" / ".env"
 DEFAULT_URL = "http://localhost:20128"
@@ -38,9 +40,8 @@ MAX_RESPONSE_BYTES = 8 * 1024 * 1024  # a chat completion is KBs; a bigger body 
 MAX_ERROR_BODY_BYTES = 64 * 1024  # enough for the gateway's error JSON, never a whole page
 _CHUNK = 64 * 1024
 
-_down_until = (
-    0.0  # ponytail: per process, not per model; a dead gateway costs one timeout per window
-)
+_down_until = 0.0  # every combo: a dead gateway costs one timeout per window, not one per model
+_combo_down_until: dict[str, float] = {}  # one combo; aliases of a combo share the entry
 
 
 class HttpLlmError(ClaudeCliError):
@@ -266,20 +267,44 @@ def try_http(prompt: str, *, backend: str, cli_only: bool, **kw) -> ClaudeResult
         except HttpLlmError as exc:
             _raise_status_error(exc)
             raise
-    if time.monotonic() < _down_until or not api_key():
+    model = kw.get("model", "sonnet")
+    combo = COMBOS.get(model, model)
+    down_until = max(_down_until, _combo_down_until.get(combo, 0.0))
+    if time.monotonic() < down_until or not api_key():
         return None
     try:
         return omniroute_chat(prompt, **kw)
     except HttpLlmError as exc:
-        _note_auto_failure(exc)
+        _note_auto_failure(exc, combo)
         return None
 
 
-def _note_auto_failure(exc: HttpLlmError) -> None:
-    """Log an ``auto`` HTTP failure; park HTTP for the process unless only this request was bad."""
+def _is_gateway_wide(exc: HttpLlmError) -> bool:
+    """No answer, our own key refused, or a wrong URL. OmniRoute also sends 401 for a combo whose
+    provider logins expired and 404 ``model_not_found`` for a combo without targets."""
+    if exc.status == 401:
+        return "AUTH_002" in exc.stdout or "Invalid API key" in exc.stdout
+    if exc.status == 404:
+        return "model_not_found" not in exc.stdout
+    return exc.status is None
+
+
+def _note_auto_failure(exc: HttpLlmError, combo: str) -> None:
+    """Log an ``auto`` HTTP failure and park what it is about: the combo, the gateway or nothing."""
     global _down_until
     if exc.per_request or exc.status in PER_REQUEST_STATUSES:
         log.warning("omniroute http rejected this request (%s); CLI fallback", exc)
         return
-    _down_until = time.monotonic() + COOLDOWN_SECS
-    log.warning("omniroute http failed (%s); CLI fallback, http off for %ds", exc, COOLDOWN_SECS)
+    until = time.monotonic() + COOLDOWN_SECS
+    if _is_gateway_wide(exc):
+        _down_until = until
+        scope = "all models"
+    else:
+        _combo_down_until[combo] = until
+        scope = f"combo {combo}"
+    log.warning(
+        "omniroute http failed (%s); CLI fallback, http off for %s for %ds",
+        exc,
+        scope,
+        COOLDOWN_SECS,
+    )

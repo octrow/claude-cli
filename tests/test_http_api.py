@@ -404,12 +404,80 @@ def test_per_request_rejection_does_not_cool_down(auto, monkeypatch, cli, code):
 
 
 @pytest.mark.parametrize("code", [401, 404, 429, 503])
-def test_gateway_wide_failure_still_cools_down(auto, monkeypatch, cli, code):
+def test_gateway_failure_still_cools_down(auto, monkeypatch, cli, code):
     calls = _fail_with(monkeypatch, code, '{"error":"no"}')
     for _ in range(2):
         with pytest.raises(RuntimeError, match="cli reached"):
             run_claude("p")
     assert len(calls) == 1
+
+
+# --- a combo's own failure parks that combo only ------------------------------------
+
+
+def _ask(*models):
+    for model in models:
+        with pytest.raises(RuntimeError, match="cli reached"):
+            run_claude("p", model=model)
+
+
+@pytest.mark.parametrize(
+    ("code", "body"),
+    [
+        (429, '{"error":"no"}'),
+        (500, '{"error":"no"}'),
+        (503, '{"error":"no"}'),
+        (402, '{"error":"credits exhausted"}'),
+        (401, '{"error":"[x] All 2 connection(s) authentication expired"}'),
+        (404, '{"error":{"code":"model_not_found"}}'),
+    ],
+)
+def test_combo_failure_leaves_the_other_combo_on_http(auto, monkeypatch, cli, code, body):
+    calls = _fail_with(monkeypatch, code, body)
+    _ask("opus", "sonnet", "opus", "hard")
+    assert len(calls) == 2  # hard once, free-stack once: the repeats stayed off HTTP
+
+
+def test_aliases_of_one_combo_share_the_cooldown(auto, monkeypatch, cli):
+    calls = _fail_with(monkeypatch, 429, '{"error":"no"}')
+    _ask("haiku", "sonnet", "free-stack")
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("code", "body"),
+    [(401, '{"error":{"code":"AUTH_002","message":"Invalid API key"}}'), (404, "Not Found")],
+)
+def test_gateway_wide_status_parks_every_combo(auto, monkeypatch, cli, code, body):
+    calls = _fail_with(monkeypatch, code, body)
+    _ask("opus", "sonnet")
+    assert len(calls) == 1
+
+
+def test_transport_error_parks_every_combo(auto, monkeypatch, cli):
+    calls = []
+
+    def refused(req, timeout):
+        calls.append(req)
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(http_api._OPENER, "open", refused)
+    _ask("opus", "sonnet")
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("code", [401, 429])
+def test_cooldown_expires(auto, monkeypatch, cli, code):
+    now = [1000.0]
+    monkeypatch.setattr(http_api.time, "monotonic", lambda: now[0])
+    calls = _fail_with(monkeypatch, code, '{"error":"no"}')
+    _ask("opus")
+    now[0] += http_api.COOLDOWN_SECS - 1
+    _ask("opus")
+    assert len(calls) == 1
+    now[0] += 1
+    _ask("opus")
+    assert len(calls) == 2
 
 
 # --- a cut-off chunked error body keeps the status ---------------------------------
@@ -438,7 +506,7 @@ def test_cut_off_error_body_falls_back_to_cli_and_cools_down(auto, monkeypatch, 
     _cut_off_503(monkeypatch)
     with pytest.raises(RuntimeError, match="cli reached"):
         run_claude("p")
-    assert len(cli) == 1 and http_api._down_until > 0
+    assert len(cli) == 1 and http_api._combo_down_until["free-stack"] > 0
 
 
 # --- claude-* ids take the CLI's glob route, not a verbatim HTTP id (#4) ------------

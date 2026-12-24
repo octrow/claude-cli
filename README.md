@@ -63,7 +63,7 @@ Async, streaming, cache, batch, project mode and pre-flight checks: [docs/usage.
 </picture>
 
 Tool-less calls go over HTTP to the gateway. Calls that need tools, a project `cwd` or `stream-json` go through the CLI.
-If HTTP fails, the call falls back to the CLI and HTTP is paused for 600 s.
+If HTTP fails, the call falls back to the CLI and HTTP is paused for 600 s: for that model's combo when the gateway answered with an error about it, for every model when the gateway gave no answer, refused the key or has no such URL. A rejected request (400, 413, 422) or an empty reply pauses nothing.
 
 Rules, switches and env vars: [docs/routing.md](https://github.com/octrow/claude-cli/blob/main/docs/routing.md). Step by step: [docs/logic-map.md](https://github.com/octrow/claude-cli/blob/main/docs/logic-map.md).
 

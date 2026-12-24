@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows
 
 - An HTTP reply with `finish_reason` `length` or `content_filter` is an error, not a success: `auto` falls back to the CLI, `api` raises `HttpLlmError`.
 - An empty or incomplete HTTP reply no longer switches HTTP off for 600 s.
+- An HTTP error status switches HTTP off for the failed combo only (`haiku` and `sonnet` share `free-stack`), not for every model. No answer, a refused API key and a wrong URL still switch it off for all.
 - A non-`medium` `effort` dropped by the HTTP route is now logged.
 - A failed authentication (`Failed to authenticate`, `API Error: 401`, the gateway's `authentication expired`) raises `NotLoggedInError` with the reason and where to log in again. It was a plain `ClaudeCliError`, so callers counted every call against a dead login as an ordinary failure.
 - OmniRoute's `Could not read …/omniroute/.env` warning is treated as banner noise: as the only stderr line it stood in for the real error.

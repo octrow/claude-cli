@@ -102,14 +102,14 @@ Module: `runner`
 ### 3. Выбор backend
 
 Решает: пробовать HTTP сейчас или идти в CLI.
-Вход: kwarg `backend`, env `CLAUDE_CLI_BACKEND`, `cli_only`, cooldown, ключ.
+Вход: kwarg `backend`, env `CLAUDE_CLI_BACKEND`, `cli_only`, cooldown, модель, ключ.
 Ветки:
 - непустой env `CLAUDE_CLI_BACKEND` заменяет kwarg, если kwarg не `cli`;
 - значение вне `auto`/`cli`/`api` (`CLI`, `http` …) → `ValueError` с именем kwarg или env-переменной;
 - `api` + `cli_only` → `ValueError`: `api` никогда не превращается в вызов CLI;
 - `cli` или `cli_only` → CLI;
 - `api` → шаг 4, ошибки летят наружу;
-- `auto` → шаг 4, только если cooldown процесса прошёл и `api_key()` нашёл ключ.
+- `auto` → шаг 4, только если прошли оба cooldown (общий и комбо этой модели) и `api_key()` нашёл ключ.
 Без ключа: env `OMNIROUTE_API_KEY`, иначе первая строка `OMNIROUTE_API_KEY=…` (можно с `export `, кавычки снимаются) в `~/.omniroute/.env`; пустое значение или нечитаемый файл → ключа нет → CLI.
 Сбой: `ValueError`, как выше, до любого запроса.
 Module: `http_api`
@@ -132,7 +132,8 @@ Module: `http_api`
 Решает: заканчивает ли ошибка HTTP вызов.
 Ветки:
 - `auto` + `HttpLlmError` со статусом 400, 413 или 422 (отклонён этот запрос) или с `per_request` (пустой или неполный ответ) → warning в лог, дальше шаг 6, без cooldown;
-- `auto` + любой другой `HttpLlmError` (нет ответа, 401, 404, 429, 5xx …) → warning в лог, `_down_until = now + 600 с` на весь процесс (все модели), дальше шаг 6;
+- `auto` + любой другой статус (шлюз ответил; у запрошенного комбо нет квоты, истёк логин провайдера, нет цели или падает upstream) → warning в лог, `_combo_down_until[combo] = now + 600 с`: только это комбо, общее для его алиасов (`haiku`, `sonnet` → `free-stack`), дальше шаг 6;
+- `auto` + сбой шлюза целиком, `_is_gateway_wide` (нет ответа или таймаут, 401 с `AUTH_002`, 404 без `model_not_found`, отклонённый `OMNIROUTE_URL`) → warning в лог, `_down_until = now + 600 с` для всех моделей процесса, дальше шаг 6;
 - любое другое исключение (не `HttpLlmError`) → доходит до вызывающего, без отката и cooldown; `http.client.HTTPException` теперь оборачивается в `HttpLlmError` на шаге 4;
 - `api` + HTTP-статус → `HTTP <code>` и тело ошибки (≤64 KiB, лежит в `.stdout`) проходят классификатор шага 10: 429 → `UsageLimitError(session_wide=False)`, `ALL_TARGETS_SKIPPED` → ошибка шлюза с подсказкой, иначе `HttpLlmError("HTTP <code> from <url>: <тело ≤300>")`;
 - `api` + транспортная ошибка → `HttpLlmError`.

@@ -9,6 +9,7 @@ The key comes from `OMNIROUTE_API_KEY` or `~/.omniroute/.env`, the URL from `OMN
 Without a key the HTTP route is skipped.
 
 If HTTP fails, the wrapper logs a warning, falls back to the CLI and stops trying HTTP for 600 s in that process.
+An error status pauses only the combo that failed (`haiku` and `sonnet` share one); no answer, a refused API key (401 `AUTH_002`) or a wrong URL (404 without `model_not_found`) pauses every model.
 A 400, 413 or 422 only rejects that one request, so it falls back without the pause.
 
 The key is only sent over https, or over plain http to a loopback host.
