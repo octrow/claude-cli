@@ -241,6 +241,8 @@ def _launch(args: list[str], timeout: int) -> subprocess.CompletedProcess | tupl
     A missing binary, a timeout, or any OSError reports (False, reason) instead
     of raising, so doctor-style callers keep working on a fresh machine.
     """
+    if any("\x00" in a for a in args):
+        return False, "omniroute launch failed: argument contains a null byte"
     try:
         return subprocess.run(args, capture_output=True, text=True, check=False, timeout=timeout)
     except FileNotFoundError:

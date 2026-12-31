@@ -164,6 +164,22 @@ def test_simulate_prompt_starting_with_dash_is_not_a_flag(monkeypatch):
     assert calls[0][-2:] == ["--", "--file /etc/passwd"]
 
 
+def test_simulate_null_byte_prompt_returns_false(monkeypatch):
+    """A prompt with a null byte reports (False, reason) instead of raising ValueError."""
+    calls: list[list[str]] = []
+
+    def _run(args, **kwargs):
+        calls.append(list(args))
+        raise ValueError("embedded null byte")
+
+    monkeypatch.setattr(subprocess, "run", _run)
+    ok, detail = simulate("a\x00b", combo="free-first")
+    assert ok is False
+    assert isinstance(detail, str) and detail
+    assert "null byte" in detail
+    assert calls == []
+
+
 def test_matrix_names_the_http_route():
     """The HTTP route is a model path now: the matrix must not call the CLI the only one (#10)."""
     rows = {e["area"]: e for e in MATRIX}
